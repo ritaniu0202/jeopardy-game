@@ -68,6 +68,7 @@
   /* question screen */
   .qstem{font-size:clamp(24px,4.4vw,44px);font-weight:800;line-height:1.25;text-align:center;padding:18px 8px}
   .qstem.reading{font-size:21px;font-weight:400;line-height:1.6;text-align:left;letter-spacing:0;padding:14px 10px}
+  .qemoji{font-size:clamp(72px,13vw,180px);line-height:1.35;text-align:center;padding:56px 12px}
   .hostside .scorebox .tscore{font-size:25px}
   .hostside .scorebox .tname{font-size:15px}
   .qimg{display:block;max-width:100%;max-height:340px;margin:8px auto;border-radius:10px;border:2px solid var(--gold)}
@@ -204,6 +205,17 @@ setInterval(() => {
   });
 }, 200);
 function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+// A stem whose last line is emoji-only (Movie Guessing: "Name that movie!\n🎈…")
+// renders the instruction line in the Crazy Ideas reading style and the
+// emoji line big and centered, like the large AI photo.
+function stemHTML(stem){
+  const parts = String(stem ?? '').split('\n');
+  const tail = parts[parts.length - 1];
+  if (parts.length > 1 && tail && !/[A-Za-z]/.test(tail)) {
+    return `<div class="qstem reading">${esc(parts.slice(0, -1).join(' '))}</div><div class="qemoji">${esc(tail)}</div>`;
+  }
+  return `<div class="qstem${stem.length > 140 ? ' reading' : ''}">${esc(stem)}</div>`;
+}
 function errBox(msg){ return msg ? '<div class="err">' + esc(msg) + '</div>' : ''; }
 let uiError = '';
 let zoomImg = null;                    // host full-screen image overlay (image src while open)
@@ -651,7 +663,7 @@ function renderHost(){
     const imgFocus = !!c.image && !c.stem; // image-only round (AI vs Real has no stem text): no instruction text, picture takes the stage
     body = `<div class="hostwrap"><div class="hostmain"><div class="card">
       <div class="center"><span class="pill">${esc(c.groupTitle)} · ${c.points} points</span></div>
-      ${imgFocus ? '' : `<div class="qstem${c.stem.length > 140 ? ' reading' : ''}">${esc(c.stem)}</div>`}
+      ${imgFocus ? '' : stemHTML(c.stem)}
       ${c.image ? `<img class="qimg zoomable${imgFocus ? ' big' : ''}" src="${c.image}" title="Click to view full screen">${imgFocus ? '' : '<p class="center small muted" style="margin-top:2px">🔍 Click the image to view it full screen</p>'}` : ''}
       ${phaseUI}
       ${c.options && c.options.length ? `<div class="opts">${c.options.map((op, i) => `<div class="opt ${c.phase==='reveal' && !c.hostJudge && i===c.correctIndex ? 'correct':''} ${c.submission && c.submission.choiceIndex===i ? 'picked':''}"><span class="letter">${'ABCD'[i]}</span>${esc(op)}${c.phase==='reveal' && !c.hostJudge && i===c.correctIndex ? ' ✓':''}${c.submission && c.submission.choiceIndex===i ? ' 📱' : ''}</div>`).join('')}</div>` : ''}
