@@ -197,9 +197,11 @@ function tick() {
   const cq = g.current;
   if (cq) {
     if (cq.phase === 'answer' && cq.answerDeadline && !cq.submission && now > cq.answerDeadline) {
-      // no answer in time: deduct, lock that team out of this question, and
-      // buzzing reopens automatically after a 5-second countdown — the
-      // answer is NOT revealed while other teams can still try
+      // no answer in time: deduct, lock that team out of this question. The
+      // question then waits in 'waiting' for the host to reopen buzzing
+      // manually (no automatic countdown): the answer is NOT revealed while
+      // other teams can still try. If no team is left to try, the question
+      // is over and the pick rolls to the next team.
       const loser = teamById(g, cq.buzzWinnerTeamId);
       if (loser) { applyDeduction(g, tpl, loser, cq.q.points, cq); cq.lockedTeamIds.push(loser.id); }
       cq.timedOut = true;
@@ -207,14 +209,9 @@ function tick() {
       cq.lastTimeoutTeamId = loser ? loser.id : null;
       cq.buzzWinnerTeamId = null;
       cq.answerDeadline = null;
-      cq.phase = 'rebuzz';
-      cq.phaseEndsAt = now + 5000;
-      dirty = true;
-    }
-    if (cq.phase === 'rebuzz' && cq.phaseEndsAt && now > cq.phaseEndsAt) {
-      const eligible = g.teams.filter(t => !cq.lockedTeamIds.includes(t.id));
       cq.phaseEndsAt = null;
-      if (eligible.length > 0) { cq.phase = 'buzz'; cq.timedOut = false; }
+      const eligible = g.teams.filter(t => !cq.lockedTeamIds.includes(t.id));
+      if (eligible.length > 0) { cq.phase = 'waiting'; }
       else { cq.phase = 'reveal'; cq.lastResult = 'wrong-final'; advancePicker(g); }
       dirty = true;
     }
@@ -410,7 +407,7 @@ const routes = {
     if (!authAdmin(req)) return send(res, 401, { error: 'login required' });
     const g = currentGame(); if (!g || !g.current) return send(res, 404, { error: 'no question' });
     if (g.current.phase !== 'waiting') return send(res, 400, { error: 'buzzing is not closed' });
-    g.current.phase = 'buzz'; g.current.phaseEndsAt = null;
+    g.current.phase = 'buzz'; g.current.phaseEndsAt = null; g.current.timedOut = false;
     changed(); send(res, 200, { ok: true });
   },
   'GET /api/ping': (req, res) => send(res, 200, { ok: true, now: Date.now() }),
