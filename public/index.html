@@ -619,14 +619,13 @@ function renderHost(){
     const winner = c.buzzWinnerTeamId ? S.teams.find(t=>t.id===c.buzzWinnerTeamId) : null;
     let phaseUI = '';
     if (c.phase === 'waiting') {
+      const tName = (S.teams.find(t=>t.id===c.lastTimeoutTeamId)||{}).name;
       phaseUI = `${c.lastResult === 'wrong-continue' ? '<p class="center" style="font-size:18px">❌ Wrong answer — that team is out for this question.</p>' : ''}
+        ${c.lastResult === 'timeout' && tName ? `<p class="center" style="font-size:20px">⏱ <b class="gold">${esc(tName)}</b> didn't answer in time — <b>−${c.points}</b>.</p>` : ''}
         <p class="center muted" style="font-size:18px">Read the question aloud. Buzzing is <b>closed</b> until you open it.</p>
         <button class="big" id="h_openbuzz" style="font-size:24px;padding:20px 28px;margin-top:8px">🔔 Open Buzzing</button>`;
     } else if (c.phase === 'buzz') {
       phaseUI = `<p class="center"><span class="pill" style="font-size:20px">🔔 BUZZ NOW!</span></p>`;
-    } else if (c.phase === 'rebuzz') {
-      const tName = (S.teams.find(t=>t.id===c.lastTimeoutTeamId)||{}).name || 'That team';
-      phaseUI = `<p class="center" style="font-size:20px">⏱ <b class="gold">${esc(tName)}</b> didn't answer in time — <b>−${c.points}</b>.<br>Buzzing reopens in <b><span class="js-cd" data-end="${c.phaseEndsAt}">${Math.max(0, Math.ceil(((c.phaseEndsAt||now())-now())/1000))}</span>s</b> for the other teams…</p>`;
     } else if (c.phase === 'answer') {
       const secsLeft = c.answerDeadline ? Math.max(0, Math.ceil((c.answerDeadline - now())/1000)) : null;
       phaseUI = `<p class="center" style="font-size:20px"><b class="gold">${esc(winner ? winner.name : '')}</b> is answering${secsLeft!==null ? ` — <b><span class="js-cd" data-end="${c.answerDeadline}">${secsLeft}</span>s</b> left` : ''}…</p>` +
@@ -739,16 +738,17 @@ function renderPlayer(){
     const c = S.current;
     const locked = c.lockedTeamIds.includes(me.teamId);
     if (c.phase === 'waiting') {
-      body += `<div class="card center"><h3 class="gold">Question is open</h3><p class="muted">${c.lastResult === 'wrong-continue' ? 'That answer was wrong — the host will reopen buzzing for the remaining teams.' : 'Listen to the question — the host will open buzzing when ready…'}</p>
+      const tName = (S.teams.find(t=>t.id===c.lastTimeoutTeamId)||{}).name;
+      const waitMsg = c.lastResult === 'wrong-continue' ? 'That answer was wrong — the host will reopen buzzing for the remaining teams.'
+        : c.lastResult === 'timeout' ? `${tName ? esc(tName) + ' ran out of time — points deducted. ' : ''}The host will open buzzing when ready…`
+        : 'Listen to the question — the host will open buzzing when ready…';
+      body += `<div class="card center"><h3 class="gold">Question is open</h3><p class="muted">${waitMsg}</p>
         ${me.isCaptain ? '<p>⭐ Captains: get ready to buzz.</p>' : ''}</div>`;
     } else if (c.phase === 'buzz') {
       if (!me.isCaptain) body += `<div class="card center"><h3>Buzzing is open!</h3><p class="muted">Your captain has the buzzer.</p></div>`;
       else if (locked) body += `<div class="card center"><h3>Your team is locked out of this one</h3><p class="muted">A wrong answer earlier — sit this question out.</p></div>`;
       else body += `<button class="buzzer" id="p_buzz">BUZZ!</button>`;
-    } else if (c.phase === 'rebuzz') {
-      const tName = (S.teams.find(t=>t.id===c.lastTimeoutTeamId)||{}).name || 'A team';
-      body += `<div class="card center"><h3>⏱ ${esc(tName)} ran out of time!</h3><p class="muted">No answer in time — points deducted, and that team is out for this question. Buzzing reopens in <b><span class="js-cd" data-end="${c.phaseEndsAt}">${Math.max(0, Math.ceil(((c.phaseEndsAt||now())-now())/1000))}</span>s</b>…</p>
-        ${locked ? '<p>Your team is locked out of this question.</p>' : me.isCaptain ? '<p>⭐ Captains: get ready to buzz again!</p>' : ''}</div>`;
+
     } else if (c.phase === 'answer') {
       const mine = c.buzzWinnerTeamId === me.teamId;
       if (!mine) body += `<div class="card center"><h3>${esc((S.teams.find(t=>t.id===c.buzzWinnerTeamId)||{}).name || 'Another team')} is answering…</h3></div>`;
