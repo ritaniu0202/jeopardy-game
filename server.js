@@ -80,6 +80,16 @@ function changed() { save(); broadcast(); }
 function teamById(g, id) { return g.teams.find(t => t.id === id); }
 function playerById(g, id) { return g.players.find(p => p.id === id); }
 
+/* Board control ("who picks the next category") rolls over: the team that
+   answers correctly keeps the pick; when a question ends with no correct
+   answer, the pick passes to the next team in join order (wrapping around),
+   so every team gets an equal turn at choosing. */
+function advancePicker(g) {
+  if (!g.teams.length) return;
+  const idx = g.teams.findIndex(t => t.id === g.pickerTeamId);
+  g.pickerTeamId = g.teams[(idx + 1) % g.teams.length].id;
+}
+
 function questionById(tpl, qid) {
   for (const gr of tpl.groups) { const q = gr.questions.find(x => x.id === qid); if (q) return { group: gr, q }; }
   return null;
@@ -113,12 +123,14 @@ function resolveWrong(g, tpl, cq) {
   } else {
     cq.phase = 'reveal';
     cq.lastResult = 'wrong-final';
+    advancePicker(g); // nobody got it — the pick rolls to the next team
   }
 }
 
 function resolveCorrect(g, cq) {
   const winner = teamById(g, cq.buzzWinnerTeamId);
   if (winner) { winner.score += cq.q.points; logScore(g, winner.id, cq.groupTitle + ' · ' + cq.q.points, cq.q.points); }
+  if (winner) g.pickerTeamId = winner.id; // the team that answers correctly keeps the pick
   cq.phase = 'reveal';
   cq.lastResult = 'correct';
   g.usedQuestionIds.push(cq.q.id);
@@ -176,7 +188,7 @@ function tick() {
       const eligible = g.teams.filter(t => !cq.lockedTeamIds.includes(t.id));
       cq.phaseEndsAt = null;
       if (eligible.length > 0) { cq.phase = 'buzz'; cq.timedOut = false; }
-      else { cq.phase = 'reveal'; cq.lastResult = 'wrong-final'; }
+      else { cq.phase = 'reveal'; cq.lastResult = 'wrong-final'; advancePicker(g); }
       dirty = true;
     }
   }
@@ -204,6 +216,7 @@ function stateFor(client) {
   base.finalDeadline = g.finalDeadline;
   base.finalAnswerEndsAt = g.finalAnswerEndsAt || null; // display-only 5:00 countdown for the Slack-answer phase
   base.teams = publicTeams(g);
+  base.pickerTeamId = g.pickerTeamId || null; // team with the right to pick the next category
 
   if (client.kind === 'admin') {
     base.template = g.templateSnapshot;
@@ -327,7 +340,7 @@ const routes = {
     DB.game = {
       code: newCode(), phase: 'lobby', title: String(b.title || '').trim().slice(0, 80) || tpl.name,
       templateSnapshot: JSON.parse(JSON.stringify(tpl)),
-      teams: [], players: [], usedQuestionIds: [], current: null,
+      teams: [], players: [], usedQuestionIds: [], current: null, pickerTeamId: null,
       startedAt: null, finalPoints: tpl.final.points || 1000,
       finalSubmissions: {}, finalJudged: {}, finalDeadline: null,
       finalReports: {}, finalResult: null, scoreLog: [],
@@ -342,7 +355,9 @@ const routes = {
     if (!authAdmin(req)) return send(res, 401, { error: 'login required' });
     const g = currentGame(); if (!g) return send(res, 404, { error: 'no game' });
     if (g.teams.length === 0) return send(res, 400, { error: 'At least one team must join first' });
-    g.phase = 'board'; g.startedAt = Date.now(); changed(); send(res, 200, { ok: true });
+    g.phase = 'board'; g.startedAt = Date.now();
+    g.pickerTeamId = g.teams[0].id; // board control starts with the first team to join
+    changed(); send(res, 200, { ok: true });
   },
   'POST /api/host/open': async (req, res) => {
     if (!authAdmin(req)) return send(res, 401, { error: 'login required' });
@@ -383,7 +398,7 @@ const routes = {
   'POST /api/host/skip': (req, res) => {
     if (!authAdmin(req)) return send(res, 401, { error: 'login required' });
     const g = currentGame(); if (!g) return send(res, 404, { error: 'no game' });
-    if (g.current) g.usedQuestionIds.push(g.current.q.id);
+    if (g.current && !g.usedQuestionIds.includes(g.current.q.id)) g.usedQuestionIds.push(g.current.q.id);
     g.current = null; if (g.phase === 'question') g.phase = 'board';
     changed(); send(res, 200, { ok: true });
   },
