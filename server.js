@@ -90,6 +90,33 @@ function advancePicker(g) {
   g.pickerTeamId = g.teams[(idx + 1) % g.teams.length].id;
 }
 
+/* Question-end picker rule (two lines, decided only when the question ends):
+   - if any team's score went UP during this question — a system correct
+     judgment or a host manual adjustment, e.g. a last-second correct answer
+     the system timed out — that team won the question and keeps the pick;
+   - if nobody's score went up, the pick rolls to the next team in join
+     order (the automatic flow already advanced it when the question was
+     revealed with no correct answer).
+   Only score INCREASES count, so a manual +200 that merely cancels a -200
+   deduction still counts as a win. A wrong answer mid-question never moves
+   the pick on its own. Ties (two teams gained) go to the larger increase,
+   then to the earlier team in join order. */
+function settlePicker(g) {
+  const cq = g.current;
+  if (!cq || cq.scoreLogIndex == null) return false;
+  const gains = {};
+  for (const e of (g.scoreLog || []).slice(cq.scoreLogIndex)) {
+    if (e.delta > 0) gains[e.teamId] = (gains[e.teamId] || 0) + e.delta;
+  }
+  let best = null, bestGain = 0;
+  for (const t of g.teams) {
+    const gain = gains[t.id] || 0;
+    if (gain > bestGain) { bestGain = gain; best = t; }
+  }
+  if (best) { g.pickerTeamId = best.id; return true; }
+  return false;
+}
+
 function questionById(tpl, qid) {
   for (const gr of tpl.groups) { const q = gr.questions.find(x => x.id === qid); if (q) return { group: gr, q }; }
   return null;
@@ -340,7 +367,7 @@ const routes = {
     DB.game = {
       code: newCode(), phase: 'lobby', title: String(b.title || '').trim().slice(0, 80) || tpl.name,
       templateSnapshot: JSON.parse(JSON.stringify(tpl)),
-      teams: [], players: [], usedQuestionIds: [], current: null, pickerTeamId: null,
+      teams: [], players: [], usedQuestionIds: [], current: null, pickerTeamId: null, pendingScoreLogIndex: null,
       startedAt: null, finalPoints: tpl.final.points || 1000,
       finalSubmissions: {}, finalJudged: {}, finalDeadline: null,
       finalReports: {}, finalResult: null, scoreLog: [],
@@ -374,7 +401,9 @@ const routes = {
     if (blocker) return send(res, 400, { error: `Play this category in order — the ${blocker.points}-point question comes first.` });
     g.phase = 'question';
     g.current = { q: found.q, groupTitle: found.group.title, phase: 'waiting', phaseEndsAt: null,
-      buzzWinnerTeamId: null, lockedTeamIds: [], lastResult: null, timedOut: false, answerDeadline: null, submission: null };
+      buzzWinnerTeamId: null, lockedTeamIds: [], lastResult: null, timedOut: false, answerDeadline: null, submission: null,
+      scoreLogIndex: (g.scoreLog || []).length };
+    g.pendingScoreLogIndex = null; // a new question starts: the previous question's settle window is closed
     changed(); send(res, 200, { ok: true });
   },
   'POST /api/host/openBuzz': (req, res) => {
@@ -399,13 +428,25 @@ const routes = {
     if (!authAdmin(req)) return send(res, 401, { error: 'login required' });
     const g = currentGame(); if (!g) return send(res, 404, { error: 'no game' });
     if (g.current && !g.usedQuestionIds.includes(g.current.q.id)) g.usedQuestionIds.push(g.current.q.id);
+    // the question is over: settle the pick from this question's score
+    // increases. If nobody has gained YET, keep the settle window open so a
+    // manual adjustment made on the board right after still counts — it is
+    // cleared when the next question opens.
+    const gained = settlePicker(g);
+    if (!gained && g.current && g.current.scoreLogIndex != null) g.pendingScoreLogIndex = g.current.scoreLogIndex;
     g.current = null; if (g.phase === 'question') g.phase = 'board';
     changed(); send(res, 200, { ok: true });
   },
   'POST /api/host/backToBoard': (req, res) => {
     if (!authAdmin(req)) return send(res, 401, { error: 'login required' });
     const g = currentGame(); if (!g) return send(res, 404, { error: 'no game' });
-    if (g.current && g.current.phase === 'reveal' && !g.usedQuestionIds.includes(g.current.q.id)) g.usedQuestionIds.push(g.current.q.id);
+    const wasReveal = !!(g.current && g.current.phase === 'reveal');
+    if (g.current && wasReveal && !g.usedQuestionIds.includes(g.current.q.id)) g.usedQuestionIds.push(g.current.q.id);
+    const gained = settlePicker(g);
+    // only a completed question (reveal) leaves a settle window open for a
+    // manual adjustment made on the board right after; abandoning a question
+    // mid-way (e.g. the Practice tile) does not.
+    if (!gained && wasReveal && g.current && g.current.scoreLogIndex != null) g.pendingScoreLogIndex = g.current.scoreLogIndex;
     g.current = null; if (g.phase === 'question') g.phase = 'board';
     changed(); send(res, 200, { ok: true });
   },
@@ -417,6 +458,14 @@ const routes = {
     const t = teamById(g, b.teamId); if (!t) return send(res, 404, { error: 'team not found' });
     const delta = Number(b.delta) || 0;
     t.score += delta; if (delta) logScore(g, t.id, 'Host adjustment', delta);
+    // a manual points increase right after a question ended (on the board,
+    // before the next question opens) is a last-second correct answer: that
+    // team won the question and keeps the pick. The window closes when the
+    // next question opens.
+    if (delta > 0 && !g.current && g.pendingScoreLogIndex != null) {
+      g.pickerTeamId = t.id;
+      g.pendingScoreLogIndex = null;
+    }
     changed(); send(res, 200, { ok: true });
   },
   'POST /api/host/setFinalPoints': async (req, res) => {
@@ -429,6 +478,7 @@ const routes = {
     if (!authAdmin(req)) return send(res, 401, { error: 'login required' });
     const g = currentGame(); if (!g) return send(res, 404, { error: 'no game' });
     g.current = null;
+    g.pendingScoreLogIndex = null;
     if (g.templateSnapshot.final.hostScored) {
       // peer-voting final: answers go to the host on Slack (nothing is collected or shown in the app); teams then vote for other teams' answers
       g.phase = 'final_answer'; g.finalDeadline = null;
