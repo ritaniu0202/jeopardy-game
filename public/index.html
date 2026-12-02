@@ -90,6 +90,8 @@
   .buzzer:active{transform:translateY(8px);box-shadow:0 4px 0 #5f0000}
   .buzzer:disabled{background:radial-gradient(circle at 35% 30%, #5a63b8, #232a7a 60%, #141a52);border-color:#4653e0;box-shadow:none;font-size:22px}
   .pill{display:inline-block;padding:5px 14px;border-radius:999px;background:#0007;border:1px solid var(--gold);color:var(--gold);font-weight:700}
+  .scorebox .cap{color:var(--gold)}
+  .pickmark{color:var(--gold);font-size:15px;white-space:nowrap}
   /* host one-screen layout: main stage + sticky side scoreboard, minimal scrolling */
   .hostwrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start}
   .hostside{position:sticky;top:10px}
@@ -104,7 +106,7 @@
   .board .colhead{min-height:46px;padding:8px 6px}
   .qstem{padding:10px 8px}
   .qimg{max-height:290px}
-  .qimg.big{max-height:60vh;width:auto}
+  .qimg.big{max-height:68vh;width:auto}
   .timerbar{height:14px;background:#1b26a8;border-radius:7px;overflow:hidden;margin:12px auto;max-width:540px}
   .timerbar>i{display:block;height:100%;background:linear-gradient(90deg,var(--gold-soft),var(--gold));transition:width .2s linear}
   .timerbar>i.low{background:var(--danger)}
@@ -460,15 +462,18 @@ function renderEditor(){
 function scoreboardHTML(host){
   if (!S.teams || !S.teams.length) return '<p class="muted center">No teams yet.</p>';
   const max = Math.max(...S.teams.map(t=>t.score));
-  return '<div class="scores">' + S.teams.map(t => `
+  return '<div class="scores">' + S.teams.map(t => {
+    const cap = t.members.find(m => m.id === t.captainId);
+    const isPicker = S.pickerTeamId && S.pickerTeamId === t.id;
+    return `
     <div class="scorebox ${t.score===max && max>0 ? 'lead':''}">
-      <div class="tname">${esc(t.name)}</div>
+      <div class="tname">${cap ? '<span class="cap">' + esc(cap.name) + '</span> · ' : ''}${esc(t.name)}${isPicker ? ' <span class="pickmark" title="Chooses the next category">🎯</span>' : ''}</div>
       <div class="tscore ${t.score<0?'neg':''}">${t.score}</div>
       <div class="members">${t.members.map(m=>esc(m.name)).join(', ') || '—'}</div>
       ${host ? `<div style="margin-top:6px"><button class="secondary" data-adjopen="${t.id}" style="padding:4px 14px;font-size:13px">${adjustOpenFor === t.id ? 'Close' : 'Manual Adjust'}</button></div>
       ${adjustOpenFor === t.id ? `<div class="adj"><button data-adj="${t.id}:-500">−500</button><button data-adj="${t.id}:-100">−100</button><button data-adj="${t.id}:100">+100</button><button data-adj="${t.id}:500">+500</button></div>
       <div class="adjcustom"><input type="number" placeholder="± amount" data-adjin="${t.id}"><button data-adjgo="${t.id}">Apply</button></div>` : ''}` : ''}
-    </div>`).join('') + '</div>';
+    </div>`; }).join('') + '</div>';
 }
 function recapHTML(){
   if (!S.scoreLog || !S.scoreLog.length || !S.teams) return '';
@@ -563,6 +568,7 @@ function renderHost(){
         <p style="font-size:16px;line-height:1.5;margin:5px 0">⏱ <b>Buzz first, think fast:</b> after buzzing, the captain has <b>${S.answerSeconds || 20} seconds</b> to answer — don't buzz and then think it over. No answer in time counts as wrong: points are deducted, that team sits out the question, and the other teams get another chance to buzz.</p>
         <p style="font-size:16px;line-height:1.5;margin:5px 0">🪜 <b>Categories go in order:</b> in each category, questions unlock from low to high — finish the 100 to open the 200, then the 300, and so on.</p>
         <p style="font-size:16px;line-height:1.5;margin:5px 0">💰 Correct answers add points; wrong answers subtract them.</p>
+        <p style="font-size:16px;line-height:1.5;margin:5px 0">🎯 <b>Who picks next:</b> the team that answers correctly picks the next question. If nobody gets it right, the pick passes to the next team — look for the 🎯 next to their name.</p>
         <p style="font-size:16px;line-height:1.5;margin:5px 0">🏁 <b>Final Jeopardy:</b> captains send their team's answer to the host on <b>Slack</b>. Then every team votes for <b>another</b> team's answer, captains report the vote counts, and the winner earns the Final points.</p>
       </div>
       </div>
@@ -575,6 +581,7 @@ function renderHost(){
     const cols = tpl.groups.length;
     body = `<div class="hostwrap"><div class="hostmain">
       <h3 class="center gold" style="margin-bottom:10px">Pick a question</h3>
+      ${S.pickerTeamId ? `<p class="center" style="margin:0 0 10px">🎯 <b class="gold">${esc((S.teams.find(t=>t.id===S.pickerTeamId)||{}).name || '')}</b> chooses the next category</p>` : ''}
       <div class="board" style="grid-template-columns:repeat(${cols},1fr)">
       ${tpl.groups.map(gr => `<div class="colhead">${esc(gr.title)}</div>`).join('')}
       ${(() => { const unlocked = new Set();
@@ -641,14 +648,14 @@ function renderHost(){
           ? `<p class="center" style="font-size:22px;margin-top:8px">Correct answer: <b class="gold">${esc(ansText)}</b></p>`
           : '<p class="center muted" style="font-size:18px;margin-top:8px">The answer was on the PPT slides.</p>'}`;
     }
-    const imgFocus = c.groupTitle === 'AI versus Human' && !!c.image; // image round: no instruction text, picture takes the stage
+    const imgFocus = !!c.image && !c.stem; // image-only round (AI vs Real has no stem text): no instruction text, picture takes the stage
     body = `<div class="hostwrap"><div class="hostmain"><div class="card">
       <div class="center"><span class="pill">${esc(c.groupTitle)} · ${c.points} points</span></div>
       ${imgFocus ? '' : `<div class="qstem${c.stem.length > 140 ? ' reading' : ''}">${esc(c.stem)}</div>`}
       ${c.image ? `<img class="qimg zoomable${imgFocus ? ' big' : ''}" src="${c.image}" title="Click to view full screen">${imgFocus ? '' : '<p class="center small muted" style="margin-top:2px">🔍 Click the image to view it full screen</p>'}` : ''}
       ${phaseUI}
       ${c.options && c.options.length ? `<div class="opts">${c.options.map((op, i) => `<div class="opt ${c.phase==='reveal' && !c.hostJudge && i===c.correctIndex ? 'correct':''} ${c.submission && c.submission.choiceIndex===i ? 'picked':''}"><span class="letter">${'ABCD'[i]}</span>${esc(op)}${c.phase==='reveal' && !c.hostJudge && i===c.correctIndex ? ' ✓':''}${c.submission && c.submission.choiceIndex===i ? ' 📱' : ''}</div>`).join('')}</div>` : ''}
-      <div class="row" style="margin-top:16px"><button class="secondary" id="h_backboard">← Back to the Board</button></div>
+      <div class="row" style="margin-top:16px"><button class="secondary" id="h_backboard">← Back to the Board</button><button class="danger" id="h_closeq" title="Mark this question as used on the board (no score change)">✓ Close Out Question</button></div>
     </div></div>
     <div class="hostside">${scoreboardHTML(true)}</div></div>
     ${zoomImg ? `<div class="imgzoom" id="imgzoom"><img src="${zoomImg}"><span class="zclose">✕ Close</span></div>` : ''}`;
@@ -701,6 +708,7 @@ function renderHost(){
   const jok = $('#h_judge_ok'); if (jok) jok.onclick = () => api('/api/host/judge', { correct:true }, store.admin);
   const jno = $('#h_judge_no'); if (jno) jno.onclick = () => api('/api/host/judge', { correct:false }, store.admin);
   const bb = $('#h_backboard'); if (bb) bb.onclick = () => api('/api/host/backToBoard', {}, store.admin);
+  const cq2 = $('#h_closeq'); if (cq2) cq2.onclick = () => { if (confirm('Close out this question? It will be marked as used on the board (no score change).')) api('/api/host/skip', {}, store.admin).catch(e=>alert(e.message)); };
   const ob = $('#h_openbuzz'); if (ob) ob.onclick = () => api('/api/host/openBuzz', {}, store.admin).catch(e=>alert(e.message));
   const sa = $('#h_showans'); if (sa) sa.onclick = () => { sa.classList.add('hidden'); const a = $('#h_ans'); if (a) a.classList.remove('hidden'); };
   const tj = $('#h_tojudge'); if (tj) tj.onclick = () => api('/api/host/finalJudgePhase', {}, store.admin);
