@@ -90,7 +90,7 @@
   .buzzer:active{transform:translateY(8px);box-shadow:0 4px 0 #5f0000}
   .buzzer:disabled{background:radial-gradient(circle at 35% 30%, #5a63b8, #232a7a 60%, #141a52);border-color:#4653e0;box-shadow:none;font-size:22px}
   .pill{display:inline-block;padding:5px 14px;border-radius:999px;background:#0007;border:1px solid var(--gold);color:var(--gold);font-weight:700}
-  .scorebox .cap{color:var(--gold)}
+  .scorebox .capline{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .pickmark{color:var(--gold);font-size:15px;white-space:nowrap}
   /* host one-screen layout: main stage + sticky side scoreboard, minimal scrolling */
   .hostwrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start}
@@ -467,7 +467,8 @@ function scoreboardHTML(host){
     const isPicker = S.pickerTeamId && S.pickerTeamId === t.id;
     return `
     <div class="scorebox ${t.score===max && max>0 ? 'lead':''}">
-      <div class="tname">${cap ? '<span class="cap">' + esc(cap.name) + '</span> · ' : ''}${esc(t.name)}${isPicker ? ' <span class="pickmark" title="Chooses the next category">🎯</span>' : ''}</div>
+      <div class="tname">${esc(t.name)}${isPicker ? ' <span class="pickmark" title="Chooses the next category">🎯</span>' : ''}</div>
+      ${cap ? `<div class="capline">(Captain: ${esc(cap.name)})</div>` : ''}
       <div class="tscore ${t.score<0?'neg':''}">${t.score}</div>
       <div class="members">${t.members.map(m=>esc(m.name)).join(', ') || '—'}</div>
       ${host ? `<div style="margin-top:6px"><button class="secondary" data-adjopen="${t.id}" style="padding:4px 14px;font-size:13px">${adjustOpenFor === t.id ? 'Close' : 'Manual Adjust'}</button></div>
