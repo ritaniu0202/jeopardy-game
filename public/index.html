@@ -53,6 +53,9 @@
   .tile:hover{border-color:var(--gold)}
   .tile.used{background:#050a4d;color:#3d47a0;cursor:default;text-decoration:line-through;border-color:#1b26a8}
   .tile.locked{background:#0a1060;color:#5a66c9;cursor:not-allowed;border-color:#232c96}
+  .tile.bonus{background:linear-gradient(180deg,#8a6d00,#5c4800);border-color:var(--gold);color:#ffe98a}
+  .tile.bonus:hover{border-color:#ffe98a}
+  .tile .btag{display:block;font-size:11px;text-decoration:none;font-weight:700;color:#ffe98a}
   .tile .lock{display:block;font-size:12px;text-decoration:none}
   .tile .rem{display:block;font-size:11px;color:var(--muted);text-decoration:none;font-weight:600}
   /* scoreboard */
@@ -598,14 +601,18 @@ function renderHost(){
       <div class="board" style="grid-template-columns:repeat(${cols},1fr)">
       ${tpl.groups.map(gr => `<div class="colhead">${esc(gr.title)}</div>`).join('')}
       ${(() => { const unlocked = new Set();
+        // a bonus tile stays hidden until the question before it is used
+        const visible = tpl.groups.map(gr => { const ordered = [...gr.questions].sort((a,b)=>a.points-b.points);
+          return ordered.filter((q, i) => !q.bonus || (i > 0 && S.usedQuestionIds.includes(ordered[i-1].id))); });
         for (const gr of tpl.groups) { const ordered = [...gr.questions].sort((a,b)=>a.points-b.points);
           for (const q of ordered) { if (!S.usedQuestionIds.includes(q.id)) { unlocked.add(q.id); break; } } }
-        const maxRows = Math.max(...tpl.groups.map(g=>g.questions.length)); let cells='';
-        for (let r=0;r<maxRows;r++) for (const gr of tpl.groups) { const q = gr.questions[r];
+        const maxRows = Math.max(...visible.map(v=>v.length)); let cells='';
+        for (let r=0;r<maxRows;r++) for (const [gi, gr] of tpl.groups.entries()) { const q = visible[gi][r];
           if (!q) { cells += '<div></div>'; continue; }
           const used = S.usedQuestionIds.includes(q.id);
-          cells += used ? `<div class="tile used">${q.points}</div>`
-                   : unlocked.has(q.id) ? `<div class="tile" data-open="${q.id}">${q.points}</div>`
+          const btag = q.bonus ? '<span class="btag">🎁 Bonus</span>' : '';
+          cells += used ? `<div class="tile used${q.bonus ? ' bonus' : ''}">${q.points}${btag}</div>`
+                   : unlocked.has(q.id) ? `<div class="tile${q.bonus ? ' bonus' : ''}" data-open="${q.id}">${q.points}${btag}</div>`
                    : `<div class="tile locked">${q.points}<span class="lock">🔒</span></div>`; }
         return cells; })()}
       </div></div>
@@ -633,7 +640,7 @@ function renderHost(){
     if (c.phase === 'waiting') {
       const tName = (S.teams.find(t=>t.id===c.lastTimeoutTeamId)||{}).name;
       phaseUI = `${c.lastResult === 'wrong-continue' ? '<p class="center" style="font-size:18px">❌ Wrong answer — that team is out for this question.</p>' : ''}
-        ${c.lastResult === 'timeout' && tName ? `<p class="center" style="font-size:20px">⏱ <b class="gold">${esc(tName)}</b> didn't answer in time — <b>−${c.points}</b>.</p>` : ''}
+        ${c.lastResult === 'timeout' && tName ? `<p class="center" style="font-size:20px">⏱ <b class="gold">${esc(tName)}</b> didn't answer in time — ${c.noDeduction ? 'no points deducted.' : `<b>−${c.points}</b>.`}</p>` : ''}
         <p class="center muted" style="font-size:18px">Read the question aloud. Buzzing is <b>closed</b> until you open it.</p>
         <button class="big" id="h_openbuzz" style="font-size:24px;padding:20px 28px;margin-top:8px">🔔 Open Buzzing</button>`;
     } else if (c.phase === 'buzz') {
@@ -662,7 +669,7 @@ function renderHost(){
     }
     const imgFocus = !!c.image && !c.stem; // image-only round (AI vs Real has no stem text): no instruction text, picture takes the stage
     body = `<div class="hostwrap"><div class="hostmain"><div class="card">
-      <div class="center"><span class="pill">${esc(c.groupTitle)} · ${c.points} points</span></div>
+      <div class="center"><span class="pill">${c.bonus ? '🎁 Bonus · ' : ''}${esc(c.groupTitle)} · ${c.points} points</span></div>
       ${imgFocus ? '' : stemHTML(c.stem)}
       ${c.image ? `<img class="qimg zoomable${imgFocus ? ' big' : ''}" src="${c.image}" title="Click to view full screen">${imgFocus ? '' : '<p class="center small muted" style="margin-top:2px">🔍 Click the image to view it full screen</p>'}` : ''}
       ${phaseUI}
@@ -752,7 +759,7 @@ function renderPlayer(){
     if (c.phase === 'waiting') {
       const tName = (S.teams.find(t=>t.id===c.lastTimeoutTeamId)||{}).name;
       const waitMsg = c.lastResult === 'wrong-continue' ? 'That answer was wrong — the host will reopen buzzing for the remaining teams.'
-        : c.lastResult === 'timeout' ? `${tName ? esc(tName) + ' ran out of time — points deducted. ' : ''}The host will open buzzing when ready…`
+        : c.lastResult === 'timeout' ? `${tName ? esc(tName) + (c.noDeduction ? ' ran out of time — no points deducted. ' : ' ran out of time — points deducted. ') : ''}The host will open buzzing when ready…`
         : 'Listen to the question — the host will open buzzing when ready…';
       body += `<div class="card center"><h3 class="gold">Question is open</h3><p class="muted">${waitMsg}</p>
         ${me.isCaptain ? '<p>⭐ Captains: get ready to buzz.</p>' : ''}</div>`;
