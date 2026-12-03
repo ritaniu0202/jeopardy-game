@@ -128,6 +128,9 @@ function logScore(g, teamId, label, delta) {
 }
 
 function applyDeduction(g, tpl, team, points, cq) {
+  // bonus questions (noDeduction) never deduct: a wrong answer or a timeout
+  // only locks the team out, the other teams still get to steal
+  if (cq && cq.q && cq.q.noDeduction) return;
   const mode = tpl.settings.deduction;
   const d = mode === 'full' ? points : mode === 'half' ? Math.floor(points / 2) : 0;
   team.score -= d;
@@ -253,6 +256,7 @@ function stateFor(client) {
       stem: g.current.q.stem, image: g.current.q.image, type: g.current.q.type,
       options: g.current.q.options, correctIndex: g.current.q.correctIndex, points: g.current.q.points,
       answer: g.current.q.answer || null,
+      bonus: !!g.current.q.bonus, noDeduction: !!g.current.q.noDeduction,
       hostJudge: !!g.current.q.hostJudge, submission: g.current.submission || null,
       lastTimeoutTeamId: g.current.lastTimeoutTeamId || null,
     } : null;
@@ -272,7 +276,13 @@ function stateFor(client) {
   const me = client.playerId ? playerById(g, client.playerId) : null;
   base.me = me ? { id: me.id, name: me.name, role: me.role, teamId: me.teamId, isCaptain: me.role === 'player' && teamById(g, me.teamId) && teamById(g, me.teamId).captainId === me.id } : null;
   base.usedQuestionIds = g.usedQuestionIds;
-  base.board = g.templateSnapshot.groups.map(gr => ({ title: gr.title, questions: gr.questions.map(q => ({ id: q.id, points: q.points })) }));
+  // player board: bonus questions stay hidden until the question before
+  // them (the 500) is used, so the surprise is never leaked to the room
+  base.board = g.templateSnapshot.groups.map(gr => {
+    const ordered = [...gr.questions].sort((a, b) => a.points - b.points);
+    const visible = ordered.filter((q, i) => !q.bonus || (i > 0 && g.usedQuestionIds.includes(ordered[i - 1].id)));
+    return { title: gr.title, questions: visible.map(q => ({ id: q.id, points: q.points, bonus: !!q.bonus })) };
+  });
   if (g.current) {
     const cq = g.current;
     const isWinningCaptain = base.me && base.me.isCaptain && cq.buzzWinnerTeamId === me.teamId;
@@ -283,6 +293,7 @@ function stateFor(client) {
       // options only for the answering captain; choice/TF questions are answered on the phone in every mode; open questions never expose options
       options: cq.q.type === 'open' ? null : (isWinningCaptain && cq.phase === 'answer' ? cq.q.options : null),
       revealedAnswer: cq.phase === 'reveal' && cq.q.type === 'open' ? (cq.q.answer || '') : null,
+      bonus: !!cq.q.bonus, noDeduction: !!cq.q.noDeduction,
       hostJudge: !!cq.q.hostJudge,
       myPick: cq.submission && me && cq.submission.teamId === me.teamId ? cq.submission.choiceIndex : null,
       lastTimeoutTeamId: cq.lastTimeoutTeamId || null,
